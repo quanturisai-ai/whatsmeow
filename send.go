@@ -905,6 +905,28 @@ func (cli *Client) sendDM(
 	return phash, data, nil
 }
 
+// editedEventMessage devolve o EventMessage embrulhado numa edição, ou nil se
+// a mensagem não for edição de evento. BuildEdit produz
+// Message{EditedMessage:{Message:{ProtocolMessage:{EditedMessage: conteúdo}}}},
+// e o conteúdo também chega direto nessa forma interna em alguns caminhos.
+//
+// Sem isto, uma edição de evento cai no ramo ProtocolMessage do
+// getTypeFromMessage e sai como type="text" sem <meta> — o mesmo defeito que
+// o type=event corrigiu na criação. Capturado do cliente oficial (sync-zap
+// task 448): a edição sai type="event" com <meta event_type="edit"/>.
+//
+// Deliberadamente restrito a eventos: edições de texto e mídia seguem no
+// caminho antigo, para não arriscar regressão fora do que foi medido.
+func editedEventMessage(msg *waE2E.Message) *waE2E.EventMessage {
+	if msg == nil {
+		return nil
+	}
+	if ev := msg.GetProtocolMessage().GetEditedMessage().GetEventMessage(); ev != nil {
+		return ev
+	}
+	return msg.GetEditedMessage().GetMessage().GetProtocolMessage().GetEditedMessage().GetEventMessage()
+}
+
 func getTypeFromMessage(msg *waE2E.Message) string {
 	switch {
 	case msg.ViewOnceMessage != nil:
@@ -923,7 +945,7 @@ func getTypeFromMessage(msg *waE2E.Message) string {
 		return "reaction"
 	case msg.PollCreationMessage != nil, msg.PollUpdateMessage != nil:
 		return "poll"
-	case msg.EventMessage != nil, msg.EncEventResponseMessage != nil:
+	case msg.EventMessage != nil, msg.EncEventResponseMessage != nil, editedEventMessage(msg) != nil:
 		return "event"
 	case getMediaTypeFromMessage(msg) != "":
 		return "media"
@@ -1145,8 +1167,11 @@ func (cli *Client) getMessageContent(
 		// simetria e ainda precisa ser confirmado capturando um RSVP feito no
 		// aparelho.
 		eventType := "creation"
-		if message.EncEventResponseMessage != nil {
+		switch {
+		case message.EncEventResponseMessage != nil:
 			eventType = "response"
+		case editedEventMessage(message) != nil:
+			eventType = "edit"
 		}
 		content = append(content, waBinary.Node{
 			Tag: "meta",
