@@ -424,3 +424,47 @@ func (cli *Client) EncryptReaction(ctx context.Context, rootMsgInfo *types.Messa
 		EncIV:            iv,
 	}, nil
 }
+
+// EncryptEventResponse encrypts an RSVP for an event, against the message
+// secret of the original event creation message. This is a slightly
+// lower-level function, using BuildEventResponse is recommended.
+func (cli *Client) EncryptEventResponse(ctx context.Context, eventInfo *types.MessageInfo, response *waE2E.EventResponseMessage) (*waE2E.EncEventResponseMessage, error) {
+	plaintext, err := proto.Marshal(response)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal event response protobuf: %w", err)
+	}
+	ownID := cli.getOwnLID()
+	if eventInfo.Sender.Server == types.DefaultUserServer {
+		ownID = cli.getOwnID()
+	}
+	ciphertext, iv, err := cli.encryptMsgSecret(ctx, ownID, eventInfo.Chat, eventInfo.Sender, eventInfo.ID, EncSecretEventResponse, plaintext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encrypt event response: %w", err)
+	}
+	return &waE2E.EncEventResponseMessage{
+		EventCreationMessageKey: getKeyFromInfo(eventInfo),
+		EncPayload:              ciphertext,
+		EncIV:                   iv,
+	}, nil
+}
+
+// BuildEventResponse builds an RSVP message for the given event.
+// The built message can be sent normally using Client.SendMessage.
+//
+//	resp, err := cli.SendMessage(ctx, chat, cli.BuildEventResponse(ctx, eventInfo, waE2E.EventResponseMessage_GOING, 0))
+//
+// extraGuestCount is only meaningful for GOING on events that allow extra
+// guests; pass 0 otherwise.
+func (cli *Client) BuildEventResponse(
+	ctx context.Context,
+	eventInfo *types.MessageInfo,
+	response waE2E.EventResponseMessage_EventResponseType,
+	extraGuestCount int32,
+) (*waE2E.Message, error) {
+	encResponse, err := cli.EncryptEventResponse(ctx, eventInfo, &waE2E.EventResponseMessage{
+		Response:        response.Enum(),
+		TimestampMS:     proto.Int64(time.Now().UnixMilli()),
+		ExtraGuestCount: proto.Int32(extraGuestCount),
+	})
+	return &waE2E.Message{EncEventResponseMessage: encResponse}, err
+}

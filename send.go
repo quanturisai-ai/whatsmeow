@@ -923,7 +923,7 @@ func getTypeFromMessage(msg *waE2E.Message) string {
 		return "reaction"
 	case msg.PollCreationMessage != nil, msg.PollUpdateMessage != nil:
 		return "poll"
-	case msg.EventMessage != nil:
+	case msg.EventMessage != nil, msg.EncEventResponseMessage != nil:
 		return "event"
 	case getMediaTypeFromMessage(msg) != "":
 		return "media"
@@ -1140,10 +1140,18 @@ func (cli *Client) getMessageContent(
 		})
 	}
 	if msgAttrs["type"] == "event" {
+		// Espelha o par polltype creation/vote das enquetes. O "creation" veio
+		// de captura do cliente oficial; o "response" e' INFERENCIA por
+		// simetria e ainda precisa ser confirmado capturando um RSVP feito no
+		// aparelho.
+		eventType := "creation"
+		if message.EncEventResponseMessage != nil {
+			eventType = "response"
+		}
 		content = append(content, waBinary.Node{
 			Tag: "meta",
 			Attrs: waBinary.Attrs{
-				"event_type": "creation",
+				"event_type": eventType,
 			},
 		})
 	}
